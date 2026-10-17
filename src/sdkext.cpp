@@ -70,7 +70,7 @@ namespace sdk {
             ) && bytes_read == size;
         }
 
-        bool write_raw(HANDLE handle, uintptr_t address, void* input, size_t size) {
+        bool write_raw(HANDLE handle, uintptr_t address, const void* input, size_t size) {
             if (handle == nullptr || input == nullptr || size == 0)
                 return false;
 
@@ -78,7 +78,7 @@ namespace sdk {
             return NtWriteVirtualMemory(
                 handle,
                 reinterpret_cast<void*>(address),
-                input,
+                (PVOID)input,
                 size,
                 &bytes_written
             ) && bytes_written == size;
