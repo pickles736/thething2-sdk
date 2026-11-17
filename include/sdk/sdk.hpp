@@ -70,14 +70,19 @@ namespace sdk {
         // To get the game's handle or check manually use `handle()`.
         [[nodiscard]] std::expected<void, error> attach(std::string_view process_name);
 
+        // Returns true if the attached process is still running.
+        // A handle to an exited process stays non-null.
+        [[nodiscard]] bool alive();
+
         // Return the game's HANDLE.
         [[nodiscard]] HANDLE handle() {
             return _handle;
         }
 
-        // Returns true if the attached process is still running.
-        // A handle to an exited process stays non-null.
-        [[nodiscard]] bool alive();
+        // Return the game's PID.
+        [[nodiscard]] unsigned int pid() {
+            return _pid;
+        };
 
         // Simple wrapper for ReadProcessMemory.
         // Can recognize and read strings.

@@ -17,13 +17,11 @@
 
 namespace sdk {
     namespace process {
-        // handle is unused: we already live inside the target process.
-        // memcpy faults on bad addresses instead of failing, so callers must pass valid memory.
         std::expected<void, error> read_raw([[maybe_unused]] HANDLE handle, uintptr_t address, void* output, size_t size) {
             if (address == 0 || output == nullptr || size == 0)
                 return std::unexpected(error::invalid_argument);
 
-            std::memcpy(output, reinterpret_cast<const void*>(address), size);
+            memcpy(output, reinterpret_cast<const void*>(address), size);
             return {};
         }
 
@@ -31,7 +29,7 @@ namespace sdk {
             if (address == 0 || input == nullptr || size == 0)
                 return std::unexpected(error::invalid_argument);
 
-            std::memcpy(reinterpret_cast<void*>(address), input, size);
+            memcpy(reinterpret_cast<void*>(address), input, size);
             return {};
         }
 
@@ -82,7 +80,6 @@ namespace sdk {
                 return std::unexpected(base.error());
             const uintptr_t module_base = *base;
 
-            // the size is not available from GetModuleHandleA, so take it from the PE header
             const auto dos_header = reinterpret_cast<const IMAGE_DOS_HEADER*>(module_base);
             if (dos_header->e_magic != IMAGE_DOS_SIGNATURE)
                 return std::unexpected(error::module_not_found);
@@ -95,8 +92,6 @@ namespace sdk {
             if (module_size == 0)
                 return std::unexpected(error::module_not_found);
 
-            // the module is mapped in our own address space, so no copy is needed.
-            // instead, mark which pages are readable so unreadable pages don't fault the scan
             constexpr size_t page_size = 0x1000;
             const size_t page_count = (module_size + page_size - 1) / page_size;
             std::vector<bool> page_ok(page_count, false);
@@ -147,6 +142,5 @@ namespace sdk {
         [[maybe_unused]] auto result = attach(process_name);
     }
 
-    // GetCurrentProcess() is a pseudo-handle and must not be closed
     game::~game() = default;
 }
