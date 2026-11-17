@@ -3,6 +3,7 @@
 
 #include "sdk/sdk.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -10,7 +11,6 @@
 #include <minwindef.h>
 #include <processthreadsapi.h>
 #include <string>
-#include <ranges>
 #include <string_view>
 #include <windows.h>
 #include <tlhelp32.h>
@@ -27,10 +27,10 @@ namespace sdk {
     auto NtWriteVirtualMemory = (TNtWriteVirtualMemory)GetProcAddress(ntdll, "NtWriteVirtualMemory");
 
     namespace process {
-        unsigned int find_pid(std::string_view process_name) {
+        std::expected<unsigned int, error> find_pid(std::string_view process_name) {
             const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if (snapshot == INVALID_HANDLE_VALUE)
-                return 0;
+                return std::unexpected(error::process_not_found);
 
             PROCESSENTRY32 entry{};
             entry.dwSize = sizeof(entry);
@@ -46,77 +46,82 @@ namespace sdk {
             }
 
             CloseHandle(snapshot);
+
+            if (pid == 0)
+                return std::unexpected(error::process_not_found);
             return pid;
         }
 
-        HANDLE find_handle(unsigned int pid) {
+        std::expected<HANDLE, error> find_handle(unsigned int pid) {
             if (pid == 0)
-                return nullptr;
+                return std::unexpected(error::invalid_argument);
 
-            return OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, pid);
+            HANDLE handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, pid);
+            if (handle == nullptr)
+                return std::unexpected(error::open_failed);
+            return handle;
         }
 
-        bool read_raw(HANDLE handle, uintptr_t address, void* output, size_t size) {
-            if (handle == nullptr || size == 0)
-                return false;
+        std::expected<void, error> read_raw(HANDLE handle, uintptr_t address, void* output, size_t size) {
+            if (handle == nullptr)
+                return std::unexpected(error::not_attached);
+            if (output == nullptr || size == 0)
+                return std::unexpected(error::invalid_argument);
 
-            size_t bytes_read;
-            return NtReadVirtualMemory(
-                handle,
-                reinterpret_cast<void*>(address),
-                output,
-                size,
-                &bytes_read
-            ) && bytes_read == size;
+            SIZE_T bytes_read = 0;
+            if (NtReadVirtualMemory(handle, reinterpret_cast<void*>(address), output, size, &bytes_read) != 0 || bytes_read != size)
+                return std::unexpected(error::read_failed);
+            return {};
         }
 
-        bool write_raw(HANDLE handle, uintptr_t address, const void* input, size_t size) {
-            if (handle == nullptr || input == nullptr || size == 0)
-                return false;
+        std::expected<void, error> write_raw(HANDLE handle, uintptr_t address, const void* input, size_t size) {
+            if (handle == nullptr)
+                return std::unexpected(error::not_attached);
+            if (input == nullptr || size == 0)
+                return std::unexpected(error::invalid_argument);
 
-            size_t bytes_written = 0;
-            return NtWriteVirtualMemory(
-                handle,
-                reinterpret_cast<void*>(address),
-                (PVOID)input,
-                size,
-                &bytes_written
-            ) && bytes_written == size;
+            SIZE_T bytes_written = 0;
+            if (NtWriteVirtualMemory(handle, reinterpret_cast<void*>(address), const_cast<void*>(input), size, &bytes_written) != 0 || bytes_written != size)
+                return std::unexpected(error::write_failed);
+            return {};
         }
 
-        std::string read_string(HANDLE handle, uintptr_t address) {
+        std::expected<std::string, error> read_string(HANDLE handle, uintptr_t address) {
             uint32_t string_length{};
-            read_raw(handle, address + 0x10, &string_length, sizeof(uint32_t));
+            if (auto result = read_raw(handle, address + 0x10, &string_length, sizeof(uint32_t)); !result)
+                return std::unexpected(result.error());
+
+            if (string_length == 0)
+                return std::string();
+            if (string_length > 255)
+                return std::unexpected(error::invalid_string);
+
             uintptr_t string_address{};
-
-            if (string_length >= 16)
-                read_raw(handle, address, &string_address, sizeof(uintptr_t));
-            else
+            if (string_length >= 16) {
+                if (auto result = read_raw(handle, address, &string_address, sizeof(uintptr_t)); !result)
+                    return std::unexpected(result.error());
+            } else {
                 string_address = address;
-
-            if (string_length <= 0 || string_length > 255)
-                return "Unknown";
+            }
 
             std::vector<char> buffer(string_length + 1, 0);
-            read_raw(handle, string_address, buffer.data(), string_length);
+            if (auto result = read_raw(handle, string_address, buffer.data(), string_length); !result)
+                return std::unexpected(result.error());
 
             return std::string(buffer.data(), string_length);
         }
 
-        uintptr_t find_module_address(HANDLE handle, std::string_view module_name) {
-            uintptr_t module_address = 0;
+        std::expected<uintptr_t, error> find_module_address(HANDLE handle, std::string_view module_name) {
+            if (!handle)
+                return std::unexpected(error::not_attached);
 
-            if (!handle) {
-                return module_address;
-            }
+            uintptr_t module_address = 0;
 
             DWORD process_id = GetProcessId(handle);
             HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, process_id);
 
-            if (snapshot == INVALID_HANDLE_VALUE) {
-                CloseHandle(snapshot);
-                return module_address;
-            }
+            if (snapshot == INVALID_HANDLE_VALUE)
+                return std::unexpected(error::module_not_found);
 
             MODULEENTRY32 module_entry{};
             module_entry.dwSize = sizeof(MODULEENTRY32);
@@ -131,45 +136,35 @@ namespace sdk {
             }
 
             CloseHandle(snapshot);
+
+            if (module_address == 0)
+                return std::unexpected(error::module_not_found);
             return module_address;
         }
 
-        uintptr_t find_pattern(HANDLE handle, std::string_view module, std::string_view pattern) {
+        std::expected<uintptr_t, error> find_pattern(HANDLE handle, std::string_view module, std::string_view pattern) {
+            if (!handle)
+                return std::unexpected(error::not_attached);
+
+            auto parsed_pattern = detail::parse_pattern(pattern);
+            if (!parsed_pattern)
+                return std::unexpected(parsed_pattern.error());
+
             uintptr_t module_base = 0;
             unsigned long module_size = 0;
-            std::vector<int16_t> parsed_pattern;
-            uintptr_t pattern_address = 0;
 
-            // first, parse the pattern
-            auto split = std::views::split(pattern, ' ');
-    
-            for (auto chunk : split) {
-                std::string word(chunk.begin(), chunk.end());
-                int16_t num;
-                if (word.empty()) {
-                    continue;
-                } else if (word == "?") {
-                    num = -1;
-                } else {
-                    num = std::stoi(word, nullptr, 16);
-                }
-                parsed_pattern.push_back(num);
-            }
-
-            // now get the module
-            int pid = GetProcessId(handle);
+            const DWORD pid = GetProcessId(handle);
             HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
 
-            if (hSnapshot == INVALID_HANDLE_VALUE) {
-                return 0;
-            }
+            if (hSnapshot == INVALID_HANDLE_VALUE)
+                return std::unexpected(error::module_not_found);
 
             MODULEENTRY32 me32;
             me32.dwSize = sizeof(MODULEENTRY32);
 
             if (!Module32First(hSnapshot, &me32)) {
                 CloseHandle(hSnapshot);
-                return 0;
+                return std::unexpected(error::module_not_found);
             }
 
             do {
@@ -183,50 +178,62 @@ namespace sdk {
             CloseHandle(hSnapshot);
 
             if (module_base == 0 || module_size == 0)
-                return 0;
+                return std::unexpected(error::module_not_found);
 
-            std::vector<uint8_t> buffer;
-            SIZE_T bytes_read = 0;
-            if (!read_raw(
-                handle,
-                module_base,
-                buffer.data(),
-                module_size
-            )) {
-                return 0;
-            };
+            // read the module page by page so unreadable pages don't fail the whole scan
+            std::vector<uint8_t> buffer(module_size);
+            constexpr size_t page_size = 0x1000;
+            const size_t page_count = (module_size + page_size - 1) / page_size;
+            std::vector<bool> page_ok(page_count, false);
+            bool any_ok = false;
 
-            // and now finally scan the memory
-            size_t pattern_length = parsed_pattern.size();
-            
-            for (size_t i = 0; i <= bytes_read - pattern_length; ++i) {
-                bool found = true;
-
-                for (size_t j = 0; j < pattern_length; ++j) {
-                    if (parsed_pattern[j] != -1 && parsed_pattern[j] != buffer[i + j]) {
-                        found = false;
-                        break;
-                    }
-                }
-
-                if (found) {
-                    pattern_address = module_base + i;
-                    break;
+            for (size_t page = 0; page < page_count; ++page) {
+                const size_t offset = page * page_size;
+                const size_t chunk = std::min<size_t>(page_size, module_size - offset);
+                if (read_raw(handle, module_base + offset, buffer.data() + offset, chunk)) {
+                    page_ok[page] = true;
+                    any_ok = true;
                 }
             }
 
-            return pattern_address;
+            if (!any_ok)
+                return std::unexpected(error::read_failed);
+
+            auto offset = detail::scan_pattern(buffer.data(), buffer.size(), *parsed_pattern, &page_ok, page_size);
+            if (!offset)
+                return std::unexpected(offset.error());
+
+            return module_base + *offset;
         }
     }
 
+    std::expected<void, error> game::attach(std::string_view process_name) {
+        auto pid = process::find_pid(process_name);
+        if (!pid)
+            return std::unexpected(pid.error());
+
+        auto new_handle = process::find_handle(*pid);
+        if (!new_handle)
+            return std::unexpected(new_handle.error());
+
+        if (_handle != nullptr)
+            CloseHandle(_handle);
+
+        _handle = *new_handle;
+        _pid = *pid;
+        return {};
+    }
+
+    bool game::alive() {
+        return _handle != nullptr && WaitForSingleObject(_handle, 0) == WAIT_TIMEOUT;
+    }
+
     game::game(std::string_view process_name) {
-        _pid = process::find_pid(process_name);
-        _handle = process::find_handle(_pid);
-        if (_handle == nullptr)
-            exit(1);
+        [[maybe_unused]] auto result = attach(process_name);
     }
 
     game::~game() {
-        CloseHandle(_handle);
+        if (_handle != nullptr)
+            CloseHandle(_handle);
     }
 }

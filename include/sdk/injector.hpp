@@ -1,7 +1,6 @@
 // injector.hpp
 // The executable that's compiled if the cheat
 // is compiled in INTERNAL mode.
-// Made to inject the DLL (coming from mainint.cpp)
 //
 // Not compiled if mode is EXTERNAL.
 

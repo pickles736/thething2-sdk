@@ -7,15 +7,31 @@
 #include <string_view>
 #include <type_traits>
 #include <string>
+#include <cstddef>
+#include <vector>
+#include <expected>
 
 typedef void* HANDLE;
 
 namespace sdk {
+    enum class error {
+        not_attached, // no process handle (yet, or anymore)
+        invalid_argument,
+        read_failed,
+        write_failed,
+        process_not_found,
+        open_failed, // process exists, but OpenProcess was refused
+        module_not_found,
+        invalid_pattern,
+        pattern_not_found,
+        invalid_string
+    };
+
     namespace process {
         #ifdef EXTERNAL // functions for external mode only. variable defined in cmakelists
 
-        unsigned int find_pid(std::string_view process_name);
-        HANDLE find_handle(unsigned int pid);
+        std::expected<unsigned int, error> find_pid(std::string_view process_name);
+        std::expected<HANDLE, error> find_handle(unsigned int pid);
 
         #elif INTERNAL // funtions for internal mode only
 
@@ -23,11 +39,22 @@ namespace sdk {
 
         #endif
         
-        bool read_raw(HANDLE handle, uintptr_t address, void* output, size_t size);
-        bool write_raw(HANDLE handle, uintptr_t address, const void* input, size_t size);
-        std::string read_string(HANDLE handle, uintptr_t address);
-        uintptr_t find_module_address(HANDLE handle, std::string_view module_name);
-        uintptr_t find_pattern(HANDLE handle, std::string_view module, std::string_view pattern);
+        std::expected<void, error> read_raw(HANDLE handle, uintptr_t address, void* output, size_t size);
+        std::expected<void, error> write_raw(HANDLE handle, uintptr_t address, const void* input, size_t size);
+        std::expected<std::string, error> read_string(HANDLE handle, uintptr_t address);
+        std::expected<uintptr_t, error> find_module_address(HANDLE handle, std::string_view module_name);
+        std::expected<uintptr_t, error> find_pattern(HANDLE handle, std::string_view module, std::string_view pattern);
+    }
+
+    namespace detail { // private stuff for internal use
+        std::expected<std::vector<int16_t>, error> parse_pattern(std::string_view pattern);
+        std::expected<size_t, error> scan_pattern(
+            const uint8_t* data,
+            size_t size,
+            const std::vector<int16_t>& pattern,
+            const std::vector<bool>* readable = nullptr,
+            size_t page_size = 0x1000
+        );
     }
 
     class game {
@@ -35,57 +62,69 @@ namespace sdk {
         game(const game&) = delete;
         game& operator=(const game&) = delete;
         
-        game(std::string_view process_name);
+        // Tries to attach once. Succeeds even if the game was not found, retry with `attach()`.
+        game(std::string_view process_name = "");
         ~game();
 
-        // Return the game's HANDLE
-        HANDLE handle() {
+        // Manually attempt to find and attach to the process in case it fails after passing it to the constructor.
+        // To get the game's handle or check manually use `handle()`.
+        [[nodiscard]] std::expected<void, error> attach(std::string_view process_name);
+
+        // Return the game's HANDLE.
+        [[nodiscard]] HANDLE handle() {
             return _handle;
         }
 
-        // Simple wrapper for ReadProcessMemory
-        // Returns the value
+        // Returns true if the attached process is still running.
+        // A handle to an exited process stays non-null.
+        [[nodiscard]] bool alive();
+
+        // Simple wrapper for ReadProcessMemory.
+        // Can recognize and read strings.
         template<typename T>
-        T read(uintptr_t address) {
-            if constexpr (std::is_convertible_v<T, std::string_view>)
-                return process::read_string(_handle, address);
-            else {
+        [[nodiscard]] std::expected<T, error> read(uintptr_t address) {
+            if constexpr (std::is_convertible_v<T, std::string_view>) {
+                auto value = process::read_string(_handle, address);
+                if (!value)
+                    return std::unexpected(value.error());
+                return T(std::move(*value));
+            } else {
                 T value{};
-                process::read_raw(_handle, address, &value, sizeof(T));
+                auto result = process::read_raw(_handle, address, &value, sizeof(T));
+                if (!result)
+                    return std::unexpected(result.error());
                 return value;
             }
         }
 
-        // Reads a string from an address
-        // Same as read<std::string>(...)
-        std::string read_string(uintptr_t address) {
-            return process::read_string(_handle, address);
+        // Reads a string from an address.
+        // Same as read<std::string>(...).
+        [[nodiscard]] std::expected<std::string, error> read_string(uintptr_t address) {
+            return read<std::string>(address);
         }
 
-        // Simple wrapper for ReadProcessMemory
-        // Doesn't return the value, instead uses a buffer for large outputs
-        // WARN: Does not support strings (unlike the variant that returns the value)
+        // Simple wrapper for ReadProcessMemory.
+        // Doesn't return the value, instead uses a buffer for large outputs.
+        // WARN: Does not support strings (unlike the variant that returns the value).
         template<typename T>
-        void read(uintptr_t address, T* output) {
-            process::read_raw(_handle, address, output, sizeof(T));
+        [[nodiscard]] std::expected<void, error> read(uintptr_t address, T* output) {
+            return process::read_raw(_handle, address, output, sizeof(T));
         }
         
-        // Simple wrapper for WriteProcessMemory
-        // Returns true if succeeded, false if not
+        // Simple wrapper for WriteProcessMemory.
         template<typename T>
-        bool write(uintptr_t address, const T value) {
+        [[nodiscard]] std::expected<void, error> write(uintptr_t address, const T value) {
             return process::write_raw(_handle, address, &value, sizeof(T));
         }
 
-        // Find the base address of a module
-        // Returns 0 if not found
-        uintptr_t find_module_address(std::string_view module_name) {
+        // Find the base address of a module.
+        [[nodiscard]] std::expected<uintptr_t, error> find_module_address(std::string_view module_name) {
             return process::find_module_address(_handle, module_name);
         }
 
-        // Pattern scanner with wildcard support
-        // Returns the beginning address of the pattern (excluding the first byte)
-        uintptr_t find_pattern(std::string_view module, std::string_view pattern) {
+        // Pattern scanner with wildcard support.
+        // Returns the beginning address of the pattern (excluding the first byte).
+        [[nodiscard]] std::expected<uintptr_t, error> find_pattern(std::string_view module, std::string_view pattern) {
             return process::find_pattern(_handle, module, pattern);
         }
     private:
@@ -93,5 +132,3 @@ namespace sdk {
         unsigned int _pid = 0;
     };
 }
-
-#define OBFUSCATE(s) (sdk::security::obfuscated_string<sizeof(s), __COUNTER__>(s).decrypt())
