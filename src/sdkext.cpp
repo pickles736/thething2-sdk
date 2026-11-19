@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <errhandlingapi.h>
 #include <handleapi.h>
 #include <minwindef.h>
 #include <processthreadsapi.h>
@@ -15,6 +16,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <vector>
+#include <winnt.h>
 #include <winternl.h>
 
 namespace sdk {
@@ -56,7 +58,7 @@ namespace sdk {
             if (pid == 0)
                 return std::unexpected(error::invalid_argument);
 
-            HANDLE handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, pid);
+            HANDLE handle = OpenProcess(SYNCHRONIZE | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, pid);
             if (handle == nullptr)
                 return std::unexpected(error::open_failed);
             return handle;
@@ -109,6 +111,30 @@ namespace sdk {
                 return std::unexpected(result.error());
 
             return std::string(buffer.data(), string_length);
+        }
+
+        std::expected<void, error> write_string(HANDLE handle, uintptr_t address, std::string_view value) {
+            if (handle == nullptr)
+                return std::unexpected(error::not_attached);
+            if (address == 0 || value.size() > 255)
+                return std::unexpected(error::invalid_argument);
+
+            const uint32_t string_length = static_cast<uint32_t>(value.size());
+            uintptr_t string_address = address;
+
+            if (string_length >= 16) {
+                if (auto result = read_raw(handle, address, &string_address, sizeof(string_address)); !result)
+                    return std::unexpected(result.error());
+                if (string_address == 0)
+                    return std::unexpected(error::invalid_string);
+            }
+
+            if (string_length != 0) {
+                if (auto result = write_raw(handle, string_address, value.data(), string_length); !result)
+                    return std::unexpected(result.error());
+            }
+
+            return write_raw(handle, address + 0x10, &string_length, sizeof(string_length));
         }
 
         std::expected<uintptr_t, error> find_module_address(HANDLE handle, std::string_view module_name) {

@@ -42,6 +42,7 @@ namespace sdk {
         std::expected<void, error> read_raw(HANDLE handle, uintptr_t address, void* output, size_t size);
         std::expected<void, error> write_raw(HANDLE handle, uintptr_t address, const void* input, size_t size);
         std::expected<std::string, error> read_string(HANDLE handle, uintptr_t address);
+        std::expected<void, error> write_string(HANDLE handle, uintptr_t address, std::string_view value);
         std::expected<uintptr_t, error> find_module_address(HANDLE handle, std::string_view module_name);
         std::expected<uintptr_t, error> find_pattern(HANDLE handle, std::string_view module, std::string_view pattern);
     }
@@ -88,6 +89,8 @@ namespace sdk {
         // Can recognize and read strings.
         template<typename T>
         [[nodiscard]] std::expected<T, error> read(uintptr_t address) {
+            if (!this->alive())
+                return std::unexpected(error::not_attached);
             if constexpr (std::is_convertible_v<T, std::string_view>) {
                 auto value = process::read_string(_handle, address);
                 if (!value)
@@ -105,31 +108,46 @@ namespace sdk {
         // Reads a string from an address.
         // Same as read<std::string>(...).
         [[nodiscard]] std::expected<std::string, error> read_string(uintptr_t address) {
+            if (!this->alive())
+                return std::unexpected(error::not_attached);
             return read<std::string>(address);
         }
 
         // Simple wrapper for ReadProcessMemory.
         // Doesn't return the value, instead uses a buffer for large outputs.
+        // Rarely useful.
         // WARN: Does not support strings (unlike the variant that returns the value).
         template<typename T>
         [[nodiscard]] std::expected<void, error> read(uintptr_t address, T* output) {
+            if (!this->alive())
+                return std::unexpected(error::not_attached);
             return process::read_raw(_handle, address, output, sizeof(T));
         }
         
         // Simple wrapper for WriteProcessMemory.
         template<typename T>
         [[nodiscard]] std::expected<void, error> write(uintptr_t address, const T value) {
-            return process::write_raw(_handle, address, &value, sizeof(T));
+            if (!this->alive())
+                return std::unexpected(error::not_attached);
+            if constexpr (std::is_convertible_v<T, std::string_view>) {
+                return process::write_string(_handle, address, value);
+            } else {
+                return process::write_raw(_handle, address, &value, sizeof(T));
+            }
         }
 
         // Find the base address of a module.
         [[nodiscard]] std::expected<uintptr_t, error> find_module_address(std::string_view module_name) {
+            if (!this->alive())
+                return std::unexpected(error::not_attached);
             return process::find_module_address(_handle, module_name);
         }
 
         // Pattern scanner with wildcard support.
         // Returns the beginning address of the pattern (excluding the first byte).
         [[nodiscard]] std::expected<uintptr_t, error> find_pattern(std::string_view module, std::string_view pattern) {
+            if (!this->alive())
+                return std::unexpected(error::not_attached);
             return process::find_pattern(_handle, module, pattern);
         }
     private:

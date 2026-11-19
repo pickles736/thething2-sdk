@@ -58,6 +58,28 @@ namespace sdk {
             return std::string(buffer.data(), string_length);
         }
 
+        std::expected<void, error> write_string([[maybe_unused]] HANDLE handle, uintptr_t address, std::string_view value) {
+            if (address == 0 || value.size() > 255)
+                return std::unexpected(error::invalid_argument);
+
+            const uint32_t string_length = static_cast<uint32_t>(value.size());
+            uintptr_t string_address = address;
+
+            if (string_length >= 16) {
+                if (auto result = read_raw(handle, address, &string_address, sizeof(string_address)); !result)
+                    return std::unexpected(result.error());
+                if (string_address == 0)
+                    return std::unexpected(error::invalid_string);
+            }
+
+            if (string_length != 0) {
+                if (auto result = write_raw(handle, string_address, value.data(), string_length); !result)
+                    return std::unexpected(result.error());
+            }
+
+            return write_raw(handle, address + 0x10, &string_length, sizeof(string_length));
+        }
+
         std::expected<uintptr_t, error> find_module_address(HANDLE handle, std::string_view module_name) {
             if (!handle)
                 return std::unexpected(error::not_attached);
