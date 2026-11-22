@@ -32,6 +32,8 @@ namespace sdk {
 
         std::expected<unsigned int, error> find_pid(std::string_view process_name);
         std::expected<HANDLE, error> find_handle(unsigned int pid);
+        // Returns the PIDs of processes with the given name.
+        std::vector<int> get_processes(std::string_view process_name);
 
         #elif INTERNAL // funtions for internal mode only
 
@@ -63,13 +65,18 @@ namespace sdk {
         game(const game&) = delete;
         game& operator=(const game&) = delete;
         
-        // Tries to attach once. Succeeds even if the game was not found, retry with `attach()`.
-        game(std::string_view process_name = "");
+        // Creates the game instance. Use attach to attach to a process afterwards.
+        game();
         ~game();
 
         // Manually attempt to find and attach to the process in case it fails after passing it to the constructor.
         // To get the game's handle or check manually use `handle()`.
         [[nodiscard]] std::expected<void, error> attach(std::string_view process_name);
+
+        // Manually attempt to find and attach to the process in case it fails after passing it to the constructor.
+        // To get the game's handle or check manually use `handle()`.
+        // This variant uses PID.
+        [[nodiscard]] std::expected<void, error> attach(int pid);
 
         // Returns true if the attached process is still running.
         // A handle to an exited process stays non-null.

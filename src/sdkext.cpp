@@ -64,6 +64,27 @@ namespace sdk {
             return handle;
         }
 
+        std::vector<int> get_processes(std::string_view process_name) {
+            const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if (snapshot == INVALID_HANDLE_VALUE)
+                return {};
+
+            PROCESSENTRY32 entry{};
+            entry.dwSize = sizeof(entry);
+
+            std::vector<int> list = {};
+            if (Process32First(snapshot, &entry)) {
+                do {
+                    if (process_name == entry.szExeFile)
+                        list.emplace_back(entry.th32ProcessID);
+                } while (Process32Next(snapshot, &entry));
+            }
+
+            CloseHandle(snapshot);
+
+            return list;
+        }
+
         std::expected<void, error> read_raw(HANDLE handle, uintptr_t address, void* output, size_t size) {
             if (handle == nullptr)
                 return std::unexpected(error::not_attached);
@@ -254,9 +275,7 @@ namespace sdk {
         return _handle != nullptr && WaitForSingleObject(_handle, 0) == WAIT_TIMEOUT;
     }
 
-    game::game(std::string_view process_name) {
-        [[maybe_unused]] auto result = attach(process_name);
-    }
+    game::game() = default;
 
     game::~game() {
         if (_handle != nullptr)
