@@ -160,9 +160,6 @@ namespace sdk {
         return true;
     }
 
-    game::game(std::string_view process_name) {
-        [[maybe_unused]] auto result = attach(process_name);
-    }
-
+    game::game() = default;
     game::~game() = default;
 }
