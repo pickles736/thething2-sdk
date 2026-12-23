@@ -47,7 +47,7 @@ namespace sdk {
         std::expected<void, error> write_string(HANDLE handle, uintptr_t address, std::string_view value);
         std::expected<uintptr_t, error> find_module_address(HANDLE handle, std::string_view module_name);
         std::expected<uintptr_t, error> find_pattern(HANDLE handle, std::string_view module, std::string_view pattern);
-        std::expected<std::string, error> get_module_path(HANDLE handle, std::string_view module_name);
+        std::expected<std::string, error> get_module_path(HANDLE handle, const std::string& module_name);
     }
 
     namespace detail { // private stuff for internal use
