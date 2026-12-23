@@ -99,4 +99,29 @@ namespace sdk {
             return std::unexpected(error::pattern_not_found);
         }
     }
+
+    std::expected<std::string, error> get_module_path(HANDLE handle, const std::string& module_name) {
+        if (!handle)
+            return std::unexpected(error::not_attached);
+
+        unsigned int pid = GetProcessId(handle);
+        const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+        if (snapshot == INVALID_HANDLE_VALUE) return "";
+
+        MODULEENTRY32 moduleEntry;
+        moduleEntry.dwSize = sizeof(MODULEENTRY32);
+
+        if (Module32First(snapshot, &moduleEntry)) {
+            do {
+                if (_stricmp(moduleEntry.szModule, module_name.c_str()) == 0) {
+                    std::string path(moduleEntry.szExePath);
+                    CloseHandle(snapshot);
+                    return path;
+                }
+            } while (Module32Next(snapshot, &moduleEntry));
+        }
+
+        CloseHandle(snapshot);
+        return std::unexpected(error::module_not_found);
+    }
 }
