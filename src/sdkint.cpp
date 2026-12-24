@@ -157,7 +157,12 @@ namespace sdk {
     }
 
     bool game::alive() {
-        return true;
+        return _handle != nullptr;
+    }
+
+    void game::detach() {
+        _handle = nullptr;
+        _pid = 0;
     }
 
     game::game() = default;

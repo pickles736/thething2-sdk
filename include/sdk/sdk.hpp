@@ -83,6 +83,9 @@ namespace sdk {
         // A handle to an exited process stays non-null.
         [[nodiscard]] bool alive();
 
+        // Drops the handle, returning the game to the detached state.
+        void detach();
+
         // Return the game's HANDLE.
         [[nodiscard]] HANDLE handle() {
             return _handle;

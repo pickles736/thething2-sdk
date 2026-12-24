@@ -275,6 +275,14 @@ namespace sdk {
         return _handle != nullptr && WaitForSingleObject(_handle, 0) == WAIT_TIMEOUT;
     }
 
+    void game::detach() {
+        if (_handle != nullptr)
+            CloseHandle(_handle);
+
+        _handle = nullptr;
+        _pid = 0;
+    }
+
     game::game() = default;
 
     game::~game() {
